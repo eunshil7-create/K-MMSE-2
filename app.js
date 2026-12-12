@@ -1,247 +1,343 @@
 // =====================================================================
-//  app.js · 카메라 활용 인지선별 평가 프로토타입
-//  ※ 정식 K-MMSE~2 문항은 저작권 보호 대상이므로 일반 예시 문항이 수록되어 있습니다.
+//  app.js · 여성 음성 질문(TTS) + 환자 음성 답변 인식(STT) 대화형 진행 엔진
 // =====================================================================
+import { APP_CONFIG, WORD_SETS, QUESTIONS } from "./questions.js";
 
-const EVAL_ITEMS = [
-  {
-    id: "registration",
-    title: "1. 기억 등록 (예시)",
-    instruction: "검사자가 세 가지 단어를 또박또박 불러준 뒤 따라 말하게 합니다. (예: 나무, 자동차, 모자)",
-    maxScore: 3,
-    useCameraAssist: false,
-  },
-  {
-    id: "orientation_time",
-    title: "2. 시간 지남력",
-    instruction: "오늘의 연도, 계절, 월, 일, 요일을 순서대로 질문합니다.",
-    maxScore: 5,
-    useCameraAssist: false,
-  },
-  {
-    id: "orientation_place",
-    title: "3. 장소 지남력",
-    instruction: "현재 위치한 국가, 시/도, 시/군/구, 병원(기관)명, 층수를 질문합니다.",
-    maxScore: 5,
-    useCameraAssist: false,
-  },
-  {
-    id: "recall",
-    title: "4. 기억 회상",
-    instruction: "앞서 외웠던 세 가지 단어를 다시 말해 보도록 요청합니다.",
-    maxScore: 3,
-    useCameraAssist: false,
-  },
-  {
-    id: "attention",
-    title: "5. 주의집중 및 계산",
-    instruction: "100에서 7씩 연속으로 빼기(5회) 또는 단어 거꾸로 말하기를 시행합니다.",
-    maxScore: 5,
-    useCameraAssist: false,
-  },
-  {
-    id: "language_command",
-    title: "6. 언어 및 3단계 명령 수행 (카메라 손동작 감지)",
-    instruction: "대상자에게 카메라 앞에서 지시에 따라 손동작을 취하도록 안내합니다. (예: 오른손을 들어 주먹을 쥐었다 펴기)",
-    maxScore: 9,
-    useCameraAssist: true,
-    assistType: "hand_gesture",
-  },
-  {
-    id: "visuospatial",
-    title: "7. 시공간 구성 (카메라 도형 캡처)",
-    instruction: "종이에 그린 겹친 오각형 모사 결과를 카메라에 비춘 뒤 '그리기 결과 캡처' 버튼을 누릅니다.",
-    maxScore: 1,
-    useCameraAssist: true,
-    assistType: "drawing_capture",
-  },
-];
+const $ = (id) => document.getElementById(id);
 
-// 상태 관리
-let currentIndex = 0;
-const scores = {};
-EVAL_ITEMS.forEach((item) => (scores[item.id] = 0));
+let eduLevel = "highschool";
+let currentIdx = 0;
+const userScores = {};
+const userAnswers = {};
+QUESTIONS.forEach((q) => {
+  userScores[q.id] = 0;
+  userAnswers[q.id] = "";
+});
 
-// DOM 요소
-const domainTabs = document.getElementById("domainTabs");
-const domainTitle = document.getElementById("domainTitle");
-const domainInstruction = document.getElementById("domainInstruction");
-const camAssistBox = document.getElementById("camAssistBox");
-const camAssistDetail = document.getElementById("camAssistDetail");
-const scoreButtons = document.getElementById("scoreButtons");
-const totalScoreEl = document.getElementById("totalScore");
-const maxScoreEl = document.getElementById("maxScore");
-const capturedPreviewBox = document.getElementById("capturedPreviewBox");
-const capturedImg = document.getElementById("capturedImg");
+// ---------------- 1. 여성 음성 출력 (Web Speech API - TTS) ----------------
+let selectedFemaleVoice = null;
 
-// 초기화
-function init() {
-  const totalMax = EVAL_ITEMS.reduce((sum, item) => sum + item.maxScore, 0);
-  maxScoreEl.textContent = totalMax;
-  renderTabs();
-  renderQuestion(0);
+function initFemaleVoice() {
+  if (!("speechSynthesis" in window)) return;
+  const voices = window.speechSynthesis.getVoices();
+  const koVoices = voices.filter((v) => v.lang && v.lang.toLowerCase().includes("ko"));
+  // 한국어 여성 음성 우선 선택 (Microsoft Heami, Apple Yuna, Google 한국의 등)
+  selectedFemaleVoice =
+    koVoices.find(
+      (v) =>
+        v.name.includes("Heami") ||
+        v.name.includes("Yuna") ||
+        v.name.includes("Google") ||
+        v.name.includes("Female") ||
+        v.name.includes("여성")
+    ) || koVoices[0] || null;
 }
 
-function renderTabs() {
-  domainTabs.innerHTML = "";
-  EVAL_ITEMS.forEach((item, idx) => {
-    const btn = document.createElement("button");
-    btn.className = `tab-btn ${idx === currentIndex ? "active" : ""}`;
-    btn.textContent = `${idx + 1}. ${item.title.split(". ")[1].split(" (")[0]} (${scores[item.id]}/${item.maxScore})`;
-    btn.onclick = () => renderQuestion(idx);
-    domainTabs.appendChild(btn);
-  });
+if ("speechSynthesis" in window) {
+  initFemaleVoice();
+  window.speechSynthesis.onvoiceschanged = initFemaleVoice;
 }
 
-function renderQuestion(idx) {
-  currentIndex = idx;
-  const item = EVAL_ITEMS[idx];
-  domainTitle.textContent = item.title;
-  domainInstruction.textContent = item.instruction;
-
-  if (item.useCameraAssist) {
-    camAssistBox.classList.remove("hidden");
-    camAssistDetail.textContent =
-      item.assistType === "hand_gesture"
-        ? "카메라에 손이 인식되면 손가락 펴짐/굽힘 상태가 실시간으로 표시됩니다."
-        : "종이에 그린 도형을 카메라 중앙에 맞추고 좌측 하단 '그리기 결과 캡처' 버튼을 눌러주세요.";
-  } else {
-    camAssistBox.classList.add("hidden");
+function speakQuestion(text, onEndCallback) {
+  if (!("speechSynthesis" in window)) {
+    if (onEndCallback) onEndCallback();
+    return;
   }
+  window.speechSynthesis.cancel();
+  stopListening();
 
-  // 배점 버튼 생성 (0점 ~ maxScore점)
-  scoreButtons.innerHTML = "";
-  for (let s = 0; s <= item.maxScore; s++) {
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = "ko-KR";
+  if (selectedFemaleVoice) utter.voice = selectedFemaleVoice;
+  utter.rate = APP_CONFIG.voiceRate || 0.75;
+  utter.pitch = APP_CONFIG.voicePitch || 1.08;
+
+  $("micStatusText").textContent = "👩🏻‍⚕️ 여성 음성이 질문을 읽고 있습니다...";
+  $("micIndicator").classList.remove("listening");
+
+  utter.onend = () => {
+    if (onEndCallback) onEndCallback();
+  };
+  utter.onerror = () => {
+    if (onEndCallback) onEndCallback();
+  };
+
+  window.speechSynthesis.speak(utter);
+}
+
+// ---------------- 2. 환자 음성 답변 인식 (Web Speech API - STT) ----------------
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null;
+let isListening = false;
+
+if (SpeechRecognition) {
+  recognition = new SpeechRecognition();
+  recognition.lang = "ko-KR";
+  recognition.continuous = false;
+  recognition.interimResults = true;
+
+  recognition.onstart = () => {
+    isListening = true;
+    $("micIndicator").classList.add("listening");
+    $("micStatusText").textContent = "🎤 듣는 중입니다... 환자분이 말씀해 주세요.";
+  };
+
+  recognition.onresult = (event) => {
+    let interim = "";
+    let finalStr = "";
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const text = event.results[i][0].transcript;
+      if (event.results[i].isFinal) finalStr += text;
+      else interim += text;
+    }
+
+    const combined = (finalStr || interim).trim();
+    if (combined) {
+      $("transcriptText").textContent = `"${combined}"`;
+      userAnswers[QUESTIONS[currentIdx].id] = combined;
+      evaluateTranscript(combined, Boolean(finalStr));
+    }
+  };
+
+  recognition.onerror = (e) => {
+    isListening = false;
+    $("micIndicator").classList.remove("listening");
+    if (e.error === "no-speech") {
+      $("micStatusText").textContent = "음성이 감지되지 않았습니다. 아래 [마이크 수동 켜기]를 눌러 다시 말씀해 주세요.";
+    } else if (e.error === "not-allowed") {
+      $("micStatusText").textContent = "마이크 권한이 차단되어 있습니다. 브라우저 주소창에서 마이크를 허용해 주세요.";
+    } else {
+      $("micStatusText").textContent = "음성 인식 대기 중 (수동 채점 또는 마이크 다시 켜기 가능)";
+    }
+  };
+
+  recognition.onend = () => {
+    isListening = false;
+    $("micIndicator").classList.remove("listening");
+    if (userAnswers[QUESTIONS[currentIdx].id]) {
+      $("micStatusText").textContent = "✅ 답변 인식이 완료되었습니다. 다음 질문으로 넘어가세요.";
+      $("btnAutoNext").hidden = false;
+    } else {
+      $("micStatusText").textContent = "마이크 대기 중 (다시 말하려면 [마이크 수동 켜기] 클릭)";
+    }
+  };
+}
+
+function startListening() {
+  const q = QUESTIONS[currentIdx];
+  if (q.mode !== "voice") return;
+  if (!recognition) {
+    $("micStatusText").textContent = "이 브라우저는 음성 인식을 지원하지 않아 수동 채점으로 진행합니다.";
+    return;
+  }
+  try {
+    recognition.start();
+  } catch (_) {
+    // 이미 시작된 경우 무시
+  }
+}
+
+function stopListening() {
+  if (recognition && isListening) {
+    try {
+      recognition.stop();
+    } catch (_) {}
+  }
+  isListening = false;
+  $("micIndicator").classList.remove("listening");
+}
+
+function evaluateTranscript(transcript, isFinal) {
+  const q = QUESTIONS[currentIdx];
+  if (!q.autoScore) return;
+  const res = q.autoScore(transcript, eduLevel);
+  $("autoMatchHint").textContent = res.note;
+
+  if (isFinal) {
+    userScores[q.id] = res.score;
+    renderScoreButtons(q);
+    $("btnAutoNext").hidden = false;
+  }
+}
+
+// ---------------- 3. 그리기 / 쓰기 캔버스 ----------------
+const drawCanvas = $("drawCanvas");
+const drawCtx = drawCanvas.getContext("2d");
+let drawing = false;
+
+function initDrawCanvas() {
+  const rect = drawCanvas.getBoundingClientRect();
+  if (rect.width > 0) {
+    drawCanvas.width = rect.width;
+    drawCanvas.height = 300;
+  }
+  drawCtx.lineCap = "round";
+  drawCtx.lineJoin = "round";
+  drawCtx.lineWidth = 4;
+  drawCtx.strokeStyle = "#13234A";
+}
+
+function getPos(e) {
+  const rect = drawCanvas.getBoundingClientRect();
+  const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+  const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+  return { x: clientX - rect.left, y: clientY - rect.top };
+}
+
+drawCanvas.addEventListener("pointerdown", (e) => {
+  drawing = true;
+  const p = getPos(e);
+  drawCtx.beginPath();
+  drawCtx.moveTo(p.x, p.y);
+});
+drawCanvas.addEventListener("pointermove", (e) => {
+  if (!drawing) return;
+  const p = getPos(e);
+  drawCtx.lineTo(p.x, p.y);
+  drawCtx.stroke();
+});
+drawCanvas.addEventListener("pointerup", () => { drawing = false; });
+drawCanvas.addEventListener("pointerleave", () => { drawing = false; });
+$("btnClearDraw").addEventListener("click", () => {
+  drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+});
+
+// ---------------- 4. 화면 전환 및 문항 진행 ----------------
+function showScreen(id) {
+  document.querySelectorAll(".screen").forEach((el) => el.classList.toggle("active", el.id === id));
+  window.scrollTo(0, 0);
+}
+
+function renderScoreButtons(q) {
+  const container = $("scoreBtns");
+  container.innerHTML = "";
+  for (let s = 0; s <= q.maxScore; s++) {
     const btn = document.createElement("button");
-    btn.className = `score-btn ${scores[item.id] === s ? "selected" : ""}`;
+    btn.type = "button";
+    btn.className = `score-chip ${userScores[q.id] === s ? "selected" : ""}`;
     btn.textContent = `${s}점`;
-    btn.onclick = () => {
-      scores[item.id] = s;
-      updateSummary();
-      renderTabs();
-      renderQuestion(currentIndex);
-    };
-    scoreButtons.appendChild(btn);
+    btn.addEventListener("click", () => {
+      userScores[q.id] = s;
+      renderScoreButtons(q);
+    });
+    container.appendChild(btn);
+  }
+}
+
+function loadQuestion(idx) {
+  if (idx < 0) return;
+  if (idx >= QUESTIONS.length) {
+    finishEvaluation();
+    return;
   }
 
-  renderTabs();
-}
+  currentIdx = idx;
+  const q = QUESTIONS[idx];
+  const prompt = q.getPrompt(eduLevel);
 
-function updateSummary() {
-  const sum = Object.values(scores).reduce((a, b) => a + b, 0);
-  totalScoreEl.textContent = sum;
-}
+  $("stepText").textContent = `문항 ${idx + 1} / ${QUESTIONS.length}`;
+  $("domainName").textContent = q.name;
+  $("questionText").textContent = prompt.display;
+  $("btnPrev").disabled = idx === 0;
+  $("btnNext").textContent = idx === QUESTIONS.length - 1 ? "평가 완료 및 결과 보기 ▶" : "다음 질문 ▶";
+  $("btnAutoNext").hidden = true;
+  $("autoMatchHint").textContent = "";
 
-// =====================================================================
-//  카메라 및 MediaPipe Hands 연동
-// =====================================================================
-const videoElement = document.getElementById("input_video");
-const canvasElement = document.getElementById("output_canvas");
-const canvasCtx = canvasElement.getContext("2d");
-const btnStartCam = document.getElementById("btnStartCam");
-const btnCaptureDrawing = document.getElementById("btnCaptureDrawing");
-const visionStatus = document.getElementById("visionStatus");
-
-let cameraStarted = false;
-
-function countExtendedFingers(landmarks) {
-  // 검지(8), 중지(12), 약지(16), 소지(20) 끝이 PIP 관절보다 위에 있는지 간단 판별
-  const tips = [8, 12, 16, 20];
-  const pips = [6, 10, 14, 18];
-  let count = 0;
-  for (let i = 0; i < tips.length; i++) {
-    if (landmarks[tips[i]].y < landmarks[pips[i]].y) {
-      count++;
-    }
-  }
-  return count;
-}
-
-function onResults(results) {
-  canvasElement.width = videoElement.videoWidth || 640;
-  canvasElement.height = videoElement.videoHeight || 480;
-
-  canvasCtx.save();
-  canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
-  canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
-
-  if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
-    for (let i = 0; i < results.multiHandLandmarks.length; i++) {
-      const landmarks = results.multiHandLandmarks[i];
-      const handedness = results.multiHandedness[i]?.label || "Hand";
-      drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, { color: "#00FF00", lineWidth: 3 });
-      drawLandmarks(canvasCtx, landmarks, { color: "#FF0000", lineWidth: 1 });
-
-      const fingers = countExtendedFingers(landmarks);
-      const stateText = fingers === 0 ? "주먹 쥠" : fingers >= 4 ? "손바닥 펴짐" : `손가락 ${fingers}개 펴짐`;
-      visionStatus.textContent = `감지됨 (${handedness === "Left" ? "오른손(거울모드)" : "왼손(거울모드)"}): ${stateText}`;
-
-      if (EVAL_ITEMS[currentIndex].assistType === "hand_gesture") {
-        camAssistDetail.textContent = `실시간 인식 결과 → ${stateText}`;
-      }
-    }
+  // 기억 등록 / 회상 단어 배너 표시
+  if (q.showWords) {
+    const words = WORD_SETS[eduLevel].join("  ·  ");
+    $("wordBanner").textContent = q.isRecall ? `[정답 확인] ${words}` : `[제시 단어] ${words}`;
+    $("wordBanner").hidden = false;
   } else {
-    visionStatus.textContent = "카메라 작동 중 (손 인식 대기)";
+    $("wordBanner").hidden = true;
   }
-  canvasCtx.restore();
+
+  // 음성 답변 모드 vs 직접 그리기 모드 전환
+  if (q.mode === "draw") {
+    $("voiceArea").hidden = true;
+    $("drawArea").hidden = false;
+    $("drawGuide").textContent = q.drawGuide;
+    requestAnimationFrame(initDrawCanvas);
+  } else {
+    $("voiceArea").hidden = false;
+    $("drawArea").hidden = true;
+    $("transcriptText").textContent = userAnswers[q.id] ? `"${userAnswers[q.id]}"` : "(질문 후 자동으로 듣기를 시작합니다)";
+  }
+
+  renderScoreButtons(q);
+
+  // 여성 음성으로 질문 읽은 뒤 자동으로 마이크 켜기
+  speakQuestion(prompt.speech, () => {
+    if (q.mode === "voice") {
+      startListening();
+    }
+  });
 }
 
-btnStartCam.addEventListener("click", () => {
-  if (cameraStarted) return;
-  const hands = new Hands({
-    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+function finishEvaluation() {
+  window.speechSynthesis?.cancel();
+  stopListening();
+
+  const total = Object.values(userScores).reduce((a, b) => a + b, 0);
+  const maxTotal = QUESTIONS.reduce((a, q) => a + q.maxScore, 0);
+  $("totalSummary").textContent = `총점: ${total} / ${maxTotal}점`;
+
+  const list = $("resultList");
+  list.innerHTML = "";
+  QUESTIONS.forEach((q) => {
+    const li = document.createElement("li");
+    const ans = userAnswers[q.id] ? ` (응답: ${userAnswers[q.id]})` : "";
+    li.innerHTML = `<span>${q.name}${ans}</span><b>${userScores[q.id]} / ${q.maxScore}점</b>`;
+    list.appendChild(li);
   });
 
-  hands.setOptions({
-    maxNumHands: 2,
-    modelComplexity: 1,
-    minDetectionConfidence: 0.6,
-    minTrackingConfidence: 0.6,
-  });
+  showScreen("result");
+  speakQuestion(`평가가 모두 끝났습니다. 총점은 ${maxTotal}점 만점에 ${total}점입니다. 수고하셨습니다.`);
+}
 
-  hands.onResults(onResults);
+// ---------------- 5. 이벤트 연결 ----------------
+$("appTitle").textContent = APP_CONFIG.title;
 
-  const camera = new Camera(videoElement, {
-    onFrame: async () => {
-      await hands.send({ image: videoElement });
-    },
-    width: 640,
-    height: 480,
-  });
-
-  camera.start();
-  cameraStarted = true;
-  btnStartCam.disabled = true;
-  btnCaptureDrawing.disabled = false;
-  visionStatus.textContent = "카메라 초기화 중...";
+$("startBtn").addEventListener("click", () => {
+  eduLevel = $("eduLevel").value;
+  showScreen("eval");
+  loadQuestion(0);
 });
 
-// 시공간 구성(도형 그리기) 결과 캡처 (거울 반전 해제하여 정방향 저장)
-btnCaptureDrawing.addEventListener("click", () => {
-  const tempCanvas = document.createElement("canvas");
-  tempCanvas.width = videoElement.videoWidth || 640;
-  tempCanvas.height = videoElement.videoHeight || 480;
-  const tCtx = tempCanvas.getContext("2d");
-  tCtx.drawImage(videoElement, 0, 0, tempCanvas.width, tempCanvas.height);
-
-  capturedImg.src = tempCanvas.toDataURL("image/png");
-  capturedPreviewBox.classList.remove("hidden");
-  renderQuestion(6); // 시공간 구성 탭으로 자동 이동
+$("btnReplay").addEventListener("click", () => {
+  const q = QUESTIONS[currentIdx];
+  const prompt = q.getPrompt(eduLevel);
+  speakQuestion(prompt.speech, () => {
+    if (q.mode === "voice") startListening();
+  });
 });
 
-// 결과 요약 클립보드 복사
-document.getElementById("btnExportResult").addEventListener("click", () => {
-  const lines = EVAL_ITEMS.map((item) => `- ${item.title}: ${scores[item.id]} / ${item.maxScore}점`);
-  const total = Object.values(scores).reduce((a, b) => a + b, 0);
-  const max = EVAL_ITEMS.reduce((sum, item) => sum + item.maxScore, 0);
-  const report = `[인지선별 평가 결과 요약]
+$("btnMicManual").addEventListener("click", () => {
+  window.speechSynthesis?.cancel();
+  startListening();
+});
+
+$("btnAutoNext").addEventListener("click", () => loadQuestion(currentIdx + 1));
+$("btnNext").addEventListener("click", () => loadQuestion(currentIdx + 1));
+$("btnPrev").addEventListener("click", () => loadQuestion(currentIdx - 1));
+
+$("copyBtn").addEventListener("click", () => {
+  const eduLabel = eduLevel === "highschool" ? "고졸 이하" : "대졸 이상";
+  const total = Object.values(userScores).reduce((a, b) => a + b, 0);
+  const maxTotal = QUESTIONS.reduce((a, q) => a + q.maxScore, 0);
+  const lines = QUESTIONS.map((q) => {
+    const ans = userAnswers[q.id] ? ` [인식: ${userAnswers[q.id]}]` : "";
+    return `- ${q.name}: ${userScores[q.id]}/${q.maxScore}점${ans}`;
+  });
+  const text = `[K-MMSE~2 음성 평가 결과]
+학력 기준: ${eduLabel} (${WORD_SETS[eduLevel].join(", ")})
 ${lines.join("
 ")}
-총점: ${total} / ${max}점`;
+총점: ${total} / ${maxTotal}점`;
 
-  navigator.clipboard.writeText(report).then(() => {
-    alert("평가 결과 요약이 클립보드에 복사되었습니다.");
+  navigator.clipboard.writeText(text).then(() => {
+    $("copyMsg").textContent = "클립보드에 평가 결과가 복사되었습니다.";
   });
 });
 
-init();
+$("againBtn").addEventListener("click", () => location.reload());
