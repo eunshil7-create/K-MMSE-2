@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>카메라 활용 인지선별 평가 보조 프로토타입</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- MediaPipe Hands & Face Landmarker (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+  <header>
+    <h1>인지선별 평가 보조 시스템 (카메라 연동 프로토타입)</h1>
+    <p class="notice">※ 본 화면은 시스템 구현 예시이며, 정식 문항은 기관 보유 검사지 기준으로 수정해 사용하세요.</p>
+  </header>
+
+  <main class="container">
+    <!-- 좌측: 카메라 및 실시간 인식 영역 -->
+    <section class="camera-panel">
+      <div class="video-wrapper">
+        <video id="input_video" playsinline></video>
+        <canvas id="output_canvas"></canvas>
+      </div>
+      <div class="cam-controls">
+        <button id="btnStartCam" class="btn primary">카메라 켜기</button>
+        <button id="btnCaptureDrawing" class="btn secondary" disabled>그리기 결과 캡처 (시공간 구성)</button>
+      </div>
+      <div id="visionStatus" class="status-box">카메라 대기 중...</div>
+    </section>
+
+    <!-- 우측: 영역별 평가 패널 -->
+    <section class="eval-panel">
+      <div class="domain-tabs" id="domainTabs"></div>
+
+      <div class="card" id="questionCard">
+        <h2 id="domainTitle">영역 제목</h2>
+        <p id="domainInstruction" class="instruction">지시문이 여기에 표시됩니다.</p>
+        
+        <!-- 카메라 자동 감지 보조 표시 영역 -->
+        <div id="camAssistBox" class="assist-box hidden">
+          <strong>[카메라 동작 감지 보조]</strong>
+          <p id="camAssistDetail">손동작 또는 그리기 인식을 대기 중입니다.</p>
+        </div>
+
+        <!-- 채점 버튼 -->
+        <div class="score-controls">
+          <span>배점 선택: </span>
+          <div id="scoreButtons"></div>
+        </div>
+      </div>
+
+      <!-- 캡처된 그리기 확인 영역 -->
+      <div id="capturedPreviewBox" class="card hidden">
+        <h3>시공간 구성(도형 모사) 캡처 결과</h3>
+        <img id="capturedImg" alt="캡처된 도형" />
+        <p class="small-guide">※ 교차된 두 오각형(10개의 각과 4각형 교차 영역) 여부를 확인 후 채점하세요.</p>
+      </div>
+
+      <!-- 총점 요약 -->
+      <div class="summary-bar">
+        <div>현재 총점: <strong id="totalScore">0</strong> / <span id="maxScore">0</span>점</div>
+        <button id="btnExportResult" class="btn success">평가 결과 요약 복사</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
